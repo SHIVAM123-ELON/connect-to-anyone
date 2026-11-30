@@ -6,6 +6,7 @@ All routes are prefixed with `/api`. Authenticated requests use `Authorization: 
 
 | Method | Route | Auth | Purpose |
 | --- | --- | --- | --- |
+| `POST` | `/auth/guest` | No | Create a rate-limited anonymous guest identity and session; returns `{ "token", "user" }` without requiring credentials |
 | `POST` | `/auth/register` | No | Register with `email`, `username`, `password` (8–72 characters), and `fullName` |
 | `POST` | `/auth/login` | No | Sign in with email and password |
 | `POST` | `/auth/password/forgot` | No | Request a reset email using `{ "email": "..." }`; returns a generic `202` response for registered/unregistered addresses |
@@ -17,6 +18,8 @@ All routes are prefixed with `/api`. Authenticated requests use `Authorization: 
 | `POST` | `/auth/google/exchange` | No | Exchange `{ "code": "<oauth_code>" }` once for `{ "token", "user" }` |
 | `GET` | `/auth/me` | Yes | Get the current account and profile |
 | `POST` | `/auth/logout` | Yes | Revoke the current session and disconnect its sockets |
+
+The frontend creates a guest session automatically when the browser has no valid session, so users can use the app without manually logging in or signing up. Guest accounts have no password or recovery method; clearing browser storage loses access to the guest identity and its private data.
 | `GET` | `/notifications?limit=20&before=<ISO-date>` | Yes | Read newest notifications and unread count; max 50 per page |
 | `PATCH` | `/notifications/read` | Yes | Mark all unread notifications as read |
 | `PATCH` | `/notifications/:id/read` | Yes | Mark one owned notification as read; returns `404` for another user's ID |

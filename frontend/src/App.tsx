@@ -6,7 +6,7 @@ import {
   Flag, MessageCircle, MessageSquare, Mic, Pencil, Plus, RefreshCw, Reply, Search, Send, Share2, Shield, Shuffle, Sparkles,
   Trash2, Upload, Users, Video, MicOff, Camera, CameraOff, Phone, PhoneOff, Bell, X,
 } from "lucide-react";
-import { api } from "./api";
+import { api, ApiRequestError } from "./api";
 
 type User = {
   id: string;
@@ -158,11 +158,7 @@ const notificationText = (notification: NotificationItem) => {
 
 export default function App() {
   const [token, setToken] = useState(() => {
-    if (new URLSearchParams(window.location.search).has("reset_token")) {
-      sessionStorage.removeItem("connect-token");
-      return "";
-    }
-    return sessionStorage.getItem("connect-token") ?? "";
+    return sessionStorage.getItem("connect-token") ?? localStorage.getItem("connect-guest-token") ?? "";
   });
   const [me, setMe] = useState<User | null>(null);
   const [rooms, setRooms] = useState<Room[]>([]);
@@ -170,12 +166,11 @@ export default function App() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [socket, setSocket] = useState<Socket | null>(null);
-  const [authMode, setAuthMode] = useState<"login" | "register" | "otp">("login");
-  const [oauthCode] = useState(() => new URLSearchParams(window.location.search).get("oauth_code"));
   const [sharedPostId, setSharedPostId] = useState(() => new URLSearchParams(window.location.search).get("post") ?? "");
   const [teamInviteToken] = useState(() => new URLSearchParams(window.location.search).get("team_invite") ?? "");
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [guestBootstrapAttempt, setGuestBootstrapAttempt] = useState(0);
   const [messageText, setMessageText] = useState("");
   const [replyTo, setReplyTo] = useState<Message | null>(null);
   const [editingMessageId, setEditingMessageId] = useState("");
@@ -241,9 +236,21 @@ export default function App() {
   const callBusyRef = useRef(false);
   const knownNotificationIdsRef = useRef(new Set<string>());
   const currentTokenRef = useRef(token);
+  const guestBootstrapRef = useRef<Promise<{ token: string; user: User }> | null>(null);
   currentTokenRef.current = token;
 
   useEffect(() => { selectedIdRef.current = selectedId; }, [selectedId]);
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    let changed = false;
+    for (const parameter of ["reset_token", "oauth_code", "oauth_error"]) {
+      if (!url.searchParams.has(parameter)) continue;
+      url.searchParams.delete(parameter);
+      changed = true;
+    }
+    if (!changed) return;
+    window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+  }, []);
   useEffect(() => {
     if (!voiceDraftUrl) return;
     return () => URL.revokeObjectURL(voiceDraftUrl);
@@ -258,11 +265,11 @@ export default function App() {
     if (context && context.state !== "closed") void context.close();
   }, []);
   useEffect(() => {
-    if (!sharedPostId || oauthCode) return;
+    if (!sharedPostId) return;
     const url = new URL(window.location.href);
     url.searchParams.delete("post");
     window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
-  }, [oauthCode, sharedPostId]);
+  }, [sharedPostId]);
   useEffect(() => {
     if (!teamInviteToken) return;
     sessionStorage.setItem("connect-team-invite", teamInviteToken);
@@ -364,8 +371,26 @@ export default function App() {
 
   useEffect(() => {
     if (!token) {
-      if (!oauthCode) setLoading(false);
-      return;
+      setLoading(true);
+      if (!guestBootstrapRef.current) {
+        guestBootstrapRef.current = api<{ token: string; user: User }>("/auth/guest", undefined, {
+          method: "POST",
+        });
+      }
+      let active = true;
+      guestBootstrapRef.current.then((result) => {
+        if (!active) return;
+        sessionStorage.setItem("connect-token", result.token);
+        localStorage.setItem("connect-guest-token", result.token);
+        setError("");
+        setToken(result.token);
+      }).catch((cause: unknown) => {
+        if (!active) return;
+        guestBootstrapRef.current = null;
+        setError(cause instanceof Error ? cause.message : "Could not start a guest session.");
+        setLoading(false);
+      });
+      return () => { active = false; };
     }
     sessionStorage.setItem("connect-token", token);
     let active = true;
@@ -376,40 +401,19 @@ export default function App() {
       if (active) setMe(result.user);
     }).catch((cause: unknown) => {
       if (active) {
-        sessionStorage.removeItem("connect-token");
-        setToken("");
+        if (cause instanceof ApiRequestError && cause.status === 401) {
+          sessionStorage.removeItem("connect-token");
+          localStorage.removeItem("connect-guest-token");
+          guestBootstrapRef.current = null;
+          setToken("");
+        }
         setError(cause instanceof Error ? cause.message : "Could not load your account.");
       }
     }).finally(() => {
       if (active) setLoading(false);
     });
     return () => { active = false; };
-  }, [token, loadWorkspace, oauthCode]);
-
-  useEffect(() => {
-    const url = new URL(window.location.href);
-    const oauthError = url.searchParams.get("oauth_error");
-    if (!oauthCode) {
-      if (oauthError) {
-        window.history.replaceState(null, "", `${url.pathname}${url.hash}`);
-        setError(oauthError === "cancelled" ? "Google sign-in was cancelled." : "Google sign-in failed. Please try again.");
-      }
-      return;
-    }
-
-    window.history.replaceState(null, "", `${url.pathname}${url.hash}`);
-    api<{ token: string; user: User }>("/auth/google/exchange", undefined, {
-      method: "POST",
-      body: JSON.stringify({ code: oauthCode }),
-    }).then((result) => {
-      sessionStorage.setItem("connect-token", result.token);
-      setToken(result.token);
-      setMe(result.user);
-      setError("");
-    }).catch((cause: unknown) => {
-      setError(cause instanceof Error ? cause.message : "Google sign-in failed. Please try again.");
-    }).finally(() => setLoading(false));
-  }, [oauthCode]);
+  }, [token, loadWorkspace, guestBootstrapAttempt]);
 
   useEffect(() => {
     if (!token || !me) return;
@@ -1195,6 +1199,8 @@ export default function App() {
       // Clear the local credential even when the network is unavailable.
     }
     sessionStorage.removeItem("connect-token");
+    localStorage.removeItem("connect-guest-token");
+    guestBootstrapRef.current = null;
     callAttemptRef.current += 1;
     updateIncomingVideoCall(null);
     const activeCall = activeCallRef.current;
@@ -1214,12 +1220,15 @@ export default function App() {
   if (loading) return <div className="loading-screen"><div className="brand-mark"><MessageCircle size={24} /></div><span>Getting your space ready...</span></div>;
 
   if (!me) {
-    return <AuthScreen mode={authMode} setMode={setAuthMode} onSuccess={(value, user) => {
-      sessionStorage.setItem("connect-token", value);
-      setToken(value);
-      setMe(user);
-      setError("");
-    }} error={error} clearError={() => setError("")} />;
+    return <GuestScreen
+      error={error}
+      onRetry={() => {
+        guestBootstrapRef.current = null;
+        setError("");
+        setLoading(true);
+        setGuestBootstrapAttempt((attempt) => attempt + 1);
+      }}
+    />;
   }
 
   return (
@@ -2736,221 +2745,12 @@ function formatTime(value: string) {
   return date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 }
 
-function AuthScreen({ mode, setMode, onSuccess, error, clearError }: {
-  mode: "login" | "register" | "otp"; setMode: (value: "login" | "register" | "otp") => void;
-  onSuccess: (token: string, user: User) => void; error: string; clearError: () => void;
-}) {
-  const [busy, setBusy] = useState(false);
-  const [formError, setFormError] = useState("");
-  const [forgotPassword, setForgotPassword] = useState(false);
-  const [forgotEmail, setForgotEmail] = useState("");
-  const [forgotNotice, setForgotNotice] = useState("");
-  const [resetToken, setResetToken] = useState(() => new URLSearchParams(window.location.search).get("reset_token") ?? "");
-  const [resetComplete, setResetComplete] = useState(false);
-  const emailInputRef = useRef<HTMLInputElement>(null);
-  const [otpIntent, setOtpIntent] = useState<"LOGIN" | "REGISTER">("LOGIN");
-  const [otpPhone, setOtpPhone] = useState("");
-  const [otpCode, setOtpCode] = useState("");
-  const [otpSent, setOtpSent] = useState(false);
-  const [resendSeconds, setResendSeconds] = useState(0);
-
-  useEffect(() => {
-    if (!resetToken) return;
-    const url = new URL(window.location.href);
-    url.searchParams.delete("reset_token");
-    window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
-  }, [resetToken]);
-
-  useEffect(() => {
-    if (resendSeconds <= 0) return;
-    const timer = window.setTimeout(() => setResendSeconds((value) => value - 1), 1000);
-    return () => window.clearTimeout(timer);
-  }, [resendSeconds]);
-
-  const requestOtp = async () => {
-    setBusy(true);
-    setFormError("");
-    clearError();
-    try {
-      await api("/auth/otp/request", undefined, {
-        method: "POST",
-        body: JSON.stringify({ phoneNumber: otpPhone, intent: otpIntent }),
-      });
-      setOtpSent(true);
-      setOtpCode("");
-      setResendSeconds(60);
-    } catch (cause) {
-      setFormError(cause instanceof Error ? cause.message : "Could not request an OTP.");
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const verifyOtpCode = async () => {
-    setBusy(true);
-    setFormError("");
-    clearError();
-    try {
-      const result = await api<{ token: string; user: User }>("/auth/otp/verify", undefined, {
-        method: "POST",
-        body: JSON.stringify({
-          phoneNumber: otpPhone,
-          otp: otpCode,
-          intent: otpIntent,
-          ...(otpIntent === "REGISTER" ? { username: otpUsername, fullName: otpFullName } : {}),
-        }),
-      });
-      onSuccess(result.token, result.user);
-    } catch (cause) {
-      setFormError(cause instanceof Error ? cause.message : "Could not verify the OTP.");
-    } finally {
-      setBusy(false);
-    }
-  };
-  const [otpUsername, setOtpUsername] = useState("");
-  const [otpFullName, setOtpFullName] = useState("");
-
-  const submit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    setBusy(true);
-    setFormError("");
-    clearError();
-    const data = new FormData(event.currentTarget);
-    const payload = Object.fromEntries(data.entries());
-    try {
-      const result = await api<{ token: string; user: User }>(`/auth/${mode === "register" ? "register" : "login"}`, undefined, {
-        method: "POST",
-        body: JSON.stringify(payload),
-      });
-      onSuccess(result.token, result.user);
-    } catch (cause) {
-      setFormError(cause instanceof Error ? cause.message : "Could not sign in.");
-    } finally {
-      setBusy(false);
-    }
-  };
-  const requestPasswordReset = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    setBusy(true);
-    setFormError("");
-    setForgotNotice("");
-    try {
-      const result = await api<{ message: string }>("/auth/password/forgot", undefined, {
-        method: "POST",
-        body: JSON.stringify({ email: forgotEmail }),
-      });
-      setForgotNotice(result.message);
-    } catch (cause) {
-      setFormError(cause instanceof Error ? cause.message : "Could not request a password reset.");
-    } finally {
-      setBusy(false);
-    }
-  };
-  const resetPassword = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const data = new FormData(event.currentTarget);
-    const password = String(data.get("newPassword") ?? "");
-    const confirmPassword = String(data.get("confirmPassword") ?? "");
-    if (password !== confirmPassword) {
-      setFormError("The passwords do not match.");
-      return;
-    }
-    setBusy(true);
-    setFormError("");
-    try {
-      await api("/auth/password/reset", undefined, {
-        method: "POST",
-        body: JSON.stringify({ token: resetToken, password }),
-      });
-      setResetToken("");
-      setResetComplete(true);
-    } catch (cause) {
-      setFormError(cause instanceof Error ? cause.message : "Could not reset the password.");
-    } finally {
-      setBusy(false);
-    }
-  };
-  const backToSignIn = () => {
-    setForgotPassword(false);
-    setResetComplete(false);
-    setMode("login");
-    setFormError("");
-    setForgotNotice("");
-    clearError();
-  };
+function GuestScreen({ error, onRetry }: { error: string; onRetry: () => void }) {
   return (
-    <div className="auth-page">
-      <div className="auth-left">
-        <div className="auth-brand"><div className="brand-mark"><MessageCircle size={21} strokeWidth={2.5} /></div><strong>connect<span>.</span></strong></div>
-        <div className="auth-story"><div className="auth-eyebrow"><span /> A little more connected</div><h1>Good conversations<br />change everything.</h1><p>A place to find your people, share a thought, and feel a little less far apart.</p><div className="auth-doodle"><div className="doodle-card card-one"><span className="doodle-avatar d-av-1">✦</span><div><i /><i /></div></div><div className="doodle-card card-two"><span className="doodle-avatar d-av-2">✳</span><div><i /><i /></div></div><span className="doodle-star star-a">✳</span><span className="doodle-star star-b">✦</span><span className="doodle-circle" /></div></div>
-        <div className="auth-bottom"><span>MADE FOR REAL CONNECTIONS</span><span>Made for connection across India.</span></div>
-      </div>
-      <div className="auth-right">
-        <div className="auth-card">
-          <div className="mobile-auth-brand"><div className="brand-mark"><MessageCircle size={21} /></div><strong>connect<span>.</span></strong></div>
-          <p className="eyebrow">{resetComplete || resetToken || forgotPassword ? "ACCOUNT RECOVERY" : mode === "register" ? "YOUR NEXT CHAPTER" : mode === "otp" ? "PHONE VERIFICATION" : "WELCOME BACK"}</p>
-          <h2>{resetComplete ? "Password updated." : resetToken ? "Choose a new password." : forgotPassword ? "Reset your password." : mode === "register" ? "Make yourself at home." : mode === "otp" ? "Sign in with your number." : "It's good to see you."}</h2>
-          <p className="auth-subtitle">{resetComplete ? "Your password has been changed. Sign in with the new one." : resetToken ? "Choose a new password for your account." : forgotPassword ? "Enter the email address linked to your account." : mode === "register" ? "Create your account and start meeting people." : mode === "otp" ? "We’ll send a one-time code to your Indian mobile number." : "Sign in and pick up right where you left off."}</p>
-          {resetComplete ? (
-            <div className="auth-recovery-result">
-              <div className="auth-success">Your password was reset successfully.</div>
-              <button className="auth-submit" type="button" onClick={backToSignIn}>Back to sign in <ArrowUpRight size={16} /></button>
-            </div>
-          ) : resetToken ? (
-            <form onSubmit={(event) => void resetPassword(event)}>
-              <label htmlFor="newPassword">New password</label>
-              <input id="newPassword" name="newPassword" type="password" autoComplete="new-password" placeholder="At least 8 characters" required minLength={8} maxLength={72} />
-              <label htmlFor="confirmPassword">Confirm new password</label>
-              <input id="confirmPassword" name="confirmPassword" type="password" autoComplete="new-password" placeholder="Enter it again" required minLength={8} maxLength={72} />
-              {formError && <div className="auth-error" role="alert">{formError}</div>}
-              <button className="auth-submit" disabled={busy}>{busy ? "One moment..." : "Reset password"} <ArrowUpRight size={16} /></button>
-              <p className="auth-switch"><button type="button" onClick={backToSignIn}>Back to sign in</button></p>
-            </form>
-          ) : forgotPassword ? (
-            <form onSubmit={(event) => void requestPasswordReset(event)}>
-              <label htmlFor="forgotEmail">Email address</label>
-              <input id="forgotEmail" type="email" autoComplete="email" placeholder="you@example.com" value={forgotEmail} onChange={(event) => setForgotEmail(event.target.value)} required maxLength={254} />
-              {formError && <div className="auth-error" role="alert">{formError}</div>}
-              {forgotNotice && <div className="auth-success" role="status">{forgotNotice}</div>}
-              <button className="auth-submit" disabled={busy}>{busy ? "One moment..." : "Send reset link"} <ArrowUpRight size={16} /></button>
-              <p className="auth-switch">Remembered it? <button type="button" onClick={backToSignIn}>Back to sign in</button></p>
-            </form>
-          ) : mode === "otp" ? (
-            <form onSubmit={(event) => { event.preventDefault(); if (otpSent) void verifyOtpCode(); else void requestOtp(); }}>
-              <div className="otp-intent-toggle" role="group" aria-label="Mobile authentication action">
-                <button type="button" className={otpIntent === "LOGIN" ? "selected" : ""} onClick={() => { setOtpIntent("LOGIN"); setOtpSent(false); setOtpCode(""); }}>Sign in</button>
-                <button type="button" className={otpIntent === "REGISTER" ? "selected" : ""} onClick={() => { setOtpIntent("REGISTER"); setOtpSent(false); setOtpCode(""); }}>Create account</button>
-              </div>
-              <label htmlFor="otpPhone">Indian mobile number</label>
-              <input id="otpPhone" type="tel" inputMode="tel" autoComplete="tel" placeholder="+91 9876543210" value={otpPhone} onChange={(event) => { setOtpPhone(event.target.value); setOtpSent(false); setOtpCode(""); }} required />
-              {otpIntent === "REGISTER" && <>
-                <label htmlFor="otpFullName">Your name</label>
-                <input id="otpFullName" value={otpFullName} onChange={(event) => setOtpFullName(event.target.value)} required maxLength={80} placeholder="How should we call you?" />
-                <label htmlFor="otpUsername">Username</label>
-                <input id="otpUsername" value={otpUsername} onChange={(event) => setOtpUsername(event.target.value)} required minLength={3} maxLength={24} pattern="[A-Za-z0-9_]+" placeholder="Choose a username" />
-              </>}
-              {otpSent && <>
-                <label htmlFor="otpCode">6-digit verification code</label>
-                <input id="otpCode" value={otpCode} onChange={(event) => setOtpCode(event.target.value.replace(/\D/g, "").slice(0, 6))} inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" required maxLength={6} />
-              </>}
-              {(formError || error) && <div className="auth-error">{formError || error}</div>}
-              <button className="auth-submit" disabled={busy || (otpSent && otpCode.length !== 6)}>{busy ? "One moment..." : otpSent ? "Verify and continue" : "Send OTP"} <ArrowUpRight size={16} /></button>
-              {otpSent && <button className="resend-otp" type="button" disabled={busy || resendSeconds > 0} onClick={() => void requestOtp()}>{resendSeconds > 0 ? `Resend available in ${resendSeconds}s` : "Resend OTP"}</button>}
-              <p className="auth-switch">Prefer email? <button type="button" onClick={() => { setMode("login"); setFormError(""); clearError(); }}>Sign in with email</button></p>
-            </form>
-          ) : (
-            <form onSubmit={(event) => void submit(event)}>
-              {mode === "register" && <><label htmlFor="fullName">Your name</label><input id="fullName" name="fullName" placeholder="How should we call you?" required maxLength={80} /><label htmlFor="username">Username</label><input id="username" name="username" placeholder="Choose a username" required minLength={3} maxLength={24} pattern="[A-Za-z0-9_]+" /></>}
-              <label htmlFor="email">Email address</label><input ref={emailInputRef} id="email" name="email" type="email" placeholder="you@example.com" autoComplete="email" required maxLength={254} />
-              <label className="password-label" htmlFor="password"><span>Password</span>{mode === "login" && <button type="button" onClick={() => { setForgotEmail(emailInputRef.current?.value ?? ""); setForgotPassword(true); setFormError(""); setForgotNotice(""); clearError(); }}>Forgot password?</button>}</label>
-              <input id="password" name="password" type="password" placeholder={mode === "register" ? "At least 8 characters" : "Enter your password"} autoComplete={mode === "register" ? "new-password" : "current-password"} required minLength={mode === "register" ? 8 : 1} maxLength={72} />
-              {(formError || error) && <div className="auth-error">{formError || error}</div>}
-              <button className="auth-submit" disabled={busy}>{busy ? "One moment..." : mode === "register" ? "Create your account" : "Sign in"} <ArrowUpRight size={16} /></button>
-              <p className="auth-switch">{mode === "register" ? "Already part of the community?" : "New to Connect?"} <button type="button" onClick={() => { setMode(mode === "register" ? "login" : "register"); setFormError(""); clearError(); }}>{mode === "register" ? "Sign in" : "Create an account"}</button></p>
-            </form>
-          )}
-        </div>
-      </div>
+    <div className="loading-screen">
+      <div className="brand-mark"><MessageCircle size={24} /></div>
+      <span>{error || "Could not start a guest session."}</span>
+      <button className="primary-btn" onClick={onRetry}>Try again</button>
     </div>
   );
 }

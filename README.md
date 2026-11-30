@@ -1,6 +1,6 @@
 # Connect to Anyone
 
-A React and TypeScript social chat application with an Express API, PostgreSQL persistence, authenticated Socket.IO messaging, Indian mobile OTP, Google OAuth sign-in, user profiles, private R2 media, voice messages, and opt-in Random Connect.
+A React and TypeScript social chat application with an Express API, PostgreSQL persistence, automatic anonymous guest sessions (no account required), authenticated Socket.IO messaging, user profiles, private R2 media, voice messages, and opt-in Random Connect.
 
 > This remains an incremental release, not the complete production platform in the original specification. Email/password, OTP/OAuth flows, profile editing, private profile photos, privacy controls, people search, follow/unfollow, the R2-backed photo/video feed, private photo/video and voice messages, message replies/reactions/edit/delete/search, persistent Random Connect preferences, one-to-one WebRTC video calling, persistent activity notifications, typing indicators, read receipts, user/post reporting, Super Owner moderation, and owner-issued team invitations with explicit permissions are implemented in code. Team invitations create a one-time link for the owner to share; no invitation email is sent. MSG91/Google/R2 still need credentials for live provider checks. Video processing and thumbnails require FFmpeg. Redis multi-instance support requires a configured Redis service. Real two-device video-call and TURN relay tests remain deployment checks. Do not present this as a finished social network.
 
@@ -90,7 +90,8 @@ See [documentation/API.md](documentation/API.md) for routes and authorization be
 ## Security and operations
 
 - Passwords are hashed with bcrypt; request bodies are schema-validated; Helmet, exact-origin CORS, authentication rate limiting, OTP request/attempt limits, and message size/rate checks are enabled.
-- JWTs are bearer tokens backed by revocable database sessions. The browser stores its token in `sessionStorage`; protect against XSS and terminate TLS in production.
+- When no valid session exists, the frontend automatically requests a guest identity; guest-session creation is rate-limited. Guest identities have no password or recovery method, and clearing browser storage loses access to that identity and its private data.
+- JWTs are bearer tokens backed by revocable database sessions. The browser keeps the active token in `sessionStorage` and persists the guest token in `localStorage`; protect against XSS and terminate TLS in production.
 - OTP values are handled by MSG91 rather than stored in this database; only challenge metadata, expiry, attempt count, and a hash of the request IP are persisted. Google OAuth uses a single-use state value and a short-lived, hashed exchange code.
 - Password recovery uses one-time, 30-minute reset links. Only a SHA-256 hash of each random token is stored; successfully changing a password revokes the user's active sessions and invalidates other reset links. Forgot-password requests return a generic response to avoid confirming whether an email is registered. Configure SMTP before using this flow.
 - Media objects must remain private in R2; the API issues five-minute presigned read URLs only after checking post visibility. Configure the bucket's CORS policy to allow `GET` from `FRONTEND_ORIGIN`. Never enable public bucket access or expose R2 credentials to the browser.

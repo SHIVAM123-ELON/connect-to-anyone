@@ -373,6 +373,26 @@ export function createApp(io: Server) {
     }
   });
 
+  router.post("/auth/guest", async (_req, res) => {
+    const guestSuffix = randomBytes(8).toString("hex");
+    const username = `guest_${guestSuffix}`;
+    const { user, issued } = await prisma.$transaction(async (transaction) => {
+      const createdUser = await transaction.user.create({
+        data: {
+          username,
+          profile: { create: { fullName: `Guest ${guestSuffix.slice(-4)}` } },
+        },
+        select: { id: true, email: true, username: true, role: true, profile: true },
+      });
+      const session = issueToken(createdUser.id);
+      await transaction.session.create({
+        data: { id: session.sessionId, userId: createdUser.id, expiresAt: session.expiresAt },
+      });
+      return { user: createdUser, issued: session };
+    });
+    res.status(201).json({ token: issued.token, user: await withSignedAvatar(user) });
+  });
+
   router.post("/auth/register", async (req, res) => {
     const input = registerSchema.parse(req.body);
     const passwordHash = await bcrypt.hash(input.password, 12);
