@@ -157,7 +157,13 @@ const notificationText = (notification: NotificationItem) => {
 };
 
 export default function App() {
-  const [token, setToken] = useState(() => sessionStorage.getItem("connect-token") ?? "");
+  const [token, setToken] = useState(() => {
+    if (new URLSearchParams(window.location.search).has("reset_token")) {
+      sessionStorage.removeItem("connect-token");
+      return "";
+    }
+    return sessionStorage.getItem("connect-token") ?? "";
+  });
   const [me, setMe] = useState<User | null>(null);
   const [rooms, setRooms] = useState<Room[]>([]);
   const [conversations, setConversations] = useState<Conversation[]>([]);
@@ -2736,11 +2742,24 @@ function AuthScreen({ mode, setMode, onSuccess, error, clearError }: {
 }) {
   const [busy, setBusy] = useState(false);
   const [formError, setFormError] = useState("");
+  const [forgotPassword, setForgotPassword] = useState(false);
+  const [forgotEmail, setForgotEmail] = useState("");
+  const [forgotNotice, setForgotNotice] = useState("");
+  const [resetToken, setResetToken] = useState(() => new URLSearchParams(window.location.search).get("reset_token") ?? "");
+  const [resetComplete, setResetComplete] = useState(false);
+  const emailInputRef = useRef<HTMLInputElement>(null);
   const [otpIntent, setOtpIntent] = useState<"LOGIN" | "REGISTER">("LOGIN");
   const [otpPhone, setOtpPhone] = useState("");
   const [otpCode, setOtpCode] = useState("");
   const [otpSent, setOtpSent] = useState(false);
   const [resendSeconds, setResendSeconds] = useState(0);
+
+  useEffect(() => {
+    if (!resetToken) return;
+    const url = new URL(window.location.href);
+    url.searchParams.delete("reset_token");
+    window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+  }, [resetToken]);
 
   useEffect(() => {
     if (resendSeconds <= 0) return;
@@ -2810,6 +2829,55 @@ function AuthScreen({ mode, setMode, onSuccess, error, clearError }: {
       setBusy(false);
     }
   };
+  const requestPasswordReset = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setBusy(true);
+    setFormError("");
+    setForgotNotice("");
+    try {
+      const result = await api<{ message: string }>("/auth/password/forgot", undefined, {
+        method: "POST",
+        body: JSON.stringify({ email: forgotEmail }),
+      });
+      setForgotNotice(result.message);
+    } catch (cause) {
+      setFormError(cause instanceof Error ? cause.message : "Could not request a password reset.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const resetPassword = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const data = new FormData(event.currentTarget);
+    const password = String(data.get("newPassword") ?? "");
+    const confirmPassword = String(data.get("confirmPassword") ?? "");
+    if (password !== confirmPassword) {
+      setFormError("The passwords do not match.");
+      return;
+    }
+    setBusy(true);
+    setFormError("");
+    try {
+      await api("/auth/password/reset", undefined, {
+        method: "POST",
+        body: JSON.stringify({ token: resetToken, password }),
+      });
+      setResetToken("");
+      setResetComplete(true);
+    } catch (cause) {
+      setFormError(cause instanceof Error ? cause.message : "Could not reset the password.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const backToSignIn = () => {
+    setForgotPassword(false);
+    setResetComplete(false);
+    setMode("login");
+    setFormError("");
+    setForgotNotice("");
+    clearError();
+  };
   return (
     <div className="auth-page">
       <div className="auth-left">
@@ -2820,10 +2888,34 @@ function AuthScreen({ mode, setMode, onSuccess, error, clearError }: {
       <div className="auth-right">
         <div className="auth-card">
           <div className="mobile-auth-brand"><div className="brand-mark"><MessageCircle size={21} /></div><strong>connect<span>.</span></strong></div>
-          <p className="eyebrow">{mode === "register" ? "YOUR NEXT CHAPTER" : mode === "otp" ? "PHONE VERIFICATION" : "WELCOME BACK"}</p>
-          <h2>{mode === "register" ? "Make yourself at home." : mode === "otp" ? "Sign in with your number." : "It's good to see you."}</h2>
-          <p className="auth-subtitle">{mode === "register" ? "Create your account and start meeting people." : mode === "otp" ? "We’ll send a one-time code to your Indian mobile number." : "Sign in and pick up right where you left off."}</p>
-          {mode === "otp" ? (
+          <p className="eyebrow">{resetComplete || resetToken || forgotPassword ? "ACCOUNT RECOVERY" : mode === "register" ? "YOUR NEXT CHAPTER" : mode === "otp" ? "PHONE VERIFICATION" : "WELCOME BACK"}</p>
+          <h2>{resetComplete ? "Password updated." : resetToken ? "Choose a new password." : forgotPassword ? "Reset your password." : mode === "register" ? "Make yourself at home." : mode === "otp" ? "Sign in with your number." : "It's good to see you."}</h2>
+          <p className="auth-subtitle">{resetComplete ? "Your password has been changed. Sign in with the new one." : resetToken ? "Choose a new password for your account." : forgotPassword ? "Enter the email address linked to your account." : mode === "register" ? "Create your account and start meeting people." : mode === "otp" ? "We’ll send a one-time code to your Indian mobile number." : "Sign in and pick up right where you left off."}</p>
+          {resetComplete ? (
+            <div className="auth-recovery-result">
+              <div className="auth-success">Your password was reset successfully.</div>
+              <button className="auth-submit" type="button" onClick={backToSignIn}>Back to sign in <ArrowUpRight size={16} /></button>
+            </div>
+          ) : resetToken ? (
+            <form onSubmit={(event) => void resetPassword(event)}>
+              <label htmlFor="newPassword">New password</label>
+              <input id="newPassword" name="newPassword" type="password" autoComplete="new-password" placeholder="At least 8 characters" required minLength={8} maxLength={72} />
+              <label htmlFor="confirmPassword">Confirm new password</label>
+              <input id="confirmPassword" name="confirmPassword" type="password" autoComplete="new-password" placeholder="Enter it again" required minLength={8} maxLength={72} />
+              {formError && <div className="auth-error" role="alert">{formError}</div>}
+              <button className="auth-submit" disabled={busy}>{busy ? "One moment..." : "Reset password"} <ArrowUpRight size={16} /></button>
+              <p className="auth-switch"><button type="button" onClick={backToSignIn}>Back to sign in</button></p>
+            </form>
+          ) : forgotPassword ? (
+            <form onSubmit={(event) => void requestPasswordReset(event)}>
+              <label htmlFor="forgotEmail">Email address</label>
+              <input id="forgotEmail" type="email" autoComplete="email" placeholder="you@example.com" value={forgotEmail} onChange={(event) => setForgotEmail(event.target.value)} required maxLength={254} />
+              {formError && <div className="auth-error" role="alert">{formError}</div>}
+              {forgotNotice && <div className="auth-success" role="status">{forgotNotice}</div>}
+              <button className="auth-submit" disabled={busy}>{busy ? "One moment..." : "Send reset link"} <ArrowUpRight size={16} /></button>
+              <p className="auth-switch">Remembered it? <button type="button" onClick={backToSignIn}>Back to sign in</button></p>
+            </form>
+          ) : mode === "otp" ? (
             <form onSubmit={(event) => { event.preventDefault(); if (otpSent) void verifyOtpCode(); else void requestOtp(); }}>
               <div className="otp-intent-toggle" role="group" aria-label="Mobile authentication action">
                 <button type="button" className={otpIntent === "LOGIN" ? "selected" : ""} onClick={() => { setOtpIntent("LOGIN"); setOtpSent(false); setOtpCode(""); }}>Sign in</button>
@@ -2849,8 +2941,8 @@ function AuthScreen({ mode, setMode, onSuccess, error, clearError }: {
           ) : (
             <form onSubmit={(event) => void submit(event)}>
               {mode === "register" && <><label htmlFor="fullName">Your name</label><input id="fullName" name="fullName" placeholder="How should we call you?" required maxLength={80} /><label htmlFor="username">Username</label><input id="username" name="username" placeholder="Choose a username" required minLength={3} maxLength={24} pattern="[A-Za-z0-9_]+" /></>}
-              <label htmlFor="email">Email address</label><input id="email" name="email" type="email" placeholder="you@example.com" autoComplete="email" required maxLength={254} />
-              <label htmlFor="password">Password</label>
+              <label htmlFor="email">Email address</label><input ref={emailInputRef} id="email" name="email" type="email" placeholder="you@example.com" autoComplete="email" required maxLength={254} />
+              <label className="password-label" htmlFor="password"><span>Password</span>{mode === "login" && <button type="button" onClick={() => { setForgotEmail(emailInputRef.current?.value ?? ""); setForgotPassword(true); setFormError(""); setForgotNotice(""); clearError(); }}>Forgot password?</button>}</label>
               <input id="password" name="password" type="password" placeholder={mode === "register" ? "At least 8 characters" : "Enter your password"} autoComplete={mode === "register" ? "new-password" : "current-password"} required minLength={mode === "register" ? 8 : 1} maxLength={72} />
               {(formError || error) && <div className="auth-error">{formError || error}</div>}
               <button className="auth-submit" disabled={busy}>{busy ? "One moment..." : mode === "register" ? "Create your account" : "Sign in"} <ArrowUpRight size={16} /></button>

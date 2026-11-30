@@ -13,7 +13,7 @@ A React and TypeScript social chat application with an Express API, PostgreSQL p
 ## Local setup
 
 1. Copy `.env.example` to `backend\.env` and set `DATABASE_URL` and a random `JWT_SECRET` of at least 32 characters.
-2. To enable phone OTP, configure `MSG91_AUTH_KEY` and `MSG91_TEMPLATE_ID` for a MSG91 template that sends a six-digit OTP. To enable Google sign-in, configure the Google OAuth client and register the exact `GOOGLE_CALLBACK_URL` as an authorized redirect URI. To enable photo, video, and voice uploads, configure a private Cloudflare R2 bucket and the `R2_*` values below. FFmpeg must be installed and available at `FFMPEG_PATH` for video thumbnail generation. Video calls work with the default STUN server; production deployments should configure a TURN service using `TURN_URLS` and `TURN_SHARED_SECRET` (coturn shared-secret auth). These integrations are optional for local email/password development.
+2. To enable phone OTP, configure `MSG91_AUTH_KEY` and `MSG91_TEMPLATE_ID` for a MSG91 template that sends a six-digit OTP. To enable Google sign-in, configure the Google OAuth client and register the exact `GOOGLE_CALLBACK_URL` as an authorized redirect URI. To enable password recovery, configure SMTP using `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD`, and `EMAIL_FROM`. To enable photo, video, and voice uploads, configure a private Cloudflare R2 bucket and the `R2_*` values below. FFmpeg must be installed and available at `FFMPEG_PATH` for video thumbnail generation. Video calls work with the default STUN server; production deployments should configure a TURN service using `TURN_URLS` and `TURN_SHARED_SECRET` (coturn shared-secret auth). These integrations are optional for local email/password development, except SMTP for password recovery.
 3. Install dependencies from the repository root:
 
    ```sh
@@ -60,6 +60,10 @@ A React and TypeScript social chat application with an Express API, PostgreSQL p
 | `MSG91_TEMPLATE_ID` | MSG91 approved OTP template ID |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google OAuth web client credentials |
 | `GOOGLE_CALLBACK_URL` | Exact API callback URL registered with Google |
+| `SMTP_HOST` / `SMTP_PORT` | SMTP server hostname and port for password-reset email |
+| `SMTP_SECURE` | Set `true` for implicit TLS (commonly port 465), `false` for STARTTLS (commonly port 587) |
+| `SMTP_USER` / `SMTP_PASSWORD` | SMTP account credentials; keep server-side only |
+| `EMAIL_FROM` | Verified sender address for reset emails |
 | `R2_ENDPOINT` | HTTPS S3-compatible Cloudflare R2 endpoint |
 | `R2_BUCKET` | Private bucket name |
 | `R2_ACCESS_KEY_ID` / `R2_SECRET_ACCESS_KEY` | Server-side R2 credentials with object read/write/delete access |
@@ -88,6 +92,7 @@ See [documentation/API.md](documentation/API.md) for routes and authorization be
 - Passwords are hashed with bcrypt; request bodies are schema-validated; Helmet, exact-origin CORS, authentication rate limiting, OTP request/attempt limits, and message size/rate checks are enabled.
 - JWTs are bearer tokens backed by revocable database sessions. The browser stores its token in `sessionStorage`; protect against XSS and terminate TLS in production.
 - OTP values are handled by MSG91 rather than stored in this database; only challenge metadata, expiry, attempt count, and a hash of the request IP are persisted. Google OAuth uses a single-use state value and a short-lived, hashed exchange code.
+- Password recovery uses one-time, 30-minute reset links. Only a SHA-256 hash of each random token is stored; successfully changing a password revokes the user's active sessions and invalidates other reset links. Forgot-password requests return a generic response to avoid confirming whether an email is registered. Configure SMTP before using this flow.
 - Media objects must remain private in R2; the API issues five-minute presigned read URLs only after checking post visibility. Configure the bucket's CORS policy to allow `GET` from `FRONTEND_ORIGIN`. Never enable public bucket access or expose R2 credentials to the browser.
 - Voice messages are recorded in the browser as mono 16 kHz PCM WAV, limited to 60 seconds and 2 MiB. The authenticated API verifies the WAV structure and conversation membership, stores the file privately in R2, persists its message/media relation, and issues short-lived playback URLs only to conversation members. Voice uploads require a working private R2 configuration and microphone permission in a secure browser context; actual R2 delivery has not been live-tested without credentials.
 - One-to-one WebRTC calls use authenticated Socket.IO signaling and database-backed call lifecycle records. Calls are available only in private two-member conversations, require both participants to grant camera/microphone permission, and are ended when either participant hangs up, blocks the other, or disconnects. The default STUN configuration may not connect through restrictive NATs; configure TURN for production. TURN shared secrets stay on the API, which issues short-lived credentials. With `REDIS_URL` configured, the Socket.IO Redis adapter routes call signaling and user-room events across API instances; PostgreSQL holds call state and recovers stale ringing calls.

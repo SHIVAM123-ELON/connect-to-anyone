@@ -53,6 +53,11 @@ export type UserProfile = Prisma.UserProfileModel
  */
 export type Session = Prisma.SessionModel
 /**
+ * Model PasswordResetToken
+ * 
+ */
+export type PasswordResetToken = Prisma.PasswordResetTokenModel
+/**
  * Model Conversation
  * 
  */

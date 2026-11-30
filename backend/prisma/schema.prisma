@@ -107,6 +107,7 @@ model User {
   createdAt             DateTime             @default(now())
   profile               UserProfile?
   sessions              Session[]
+  passwordResetTokens   PasswordResetToken[]
   memberships           ConversationMember[]
   messages              Message[]
   messageReactions      MessageReaction[]
@@ -207,6 +208,20 @@ model Session {
   user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, expiresAt])
+}
+
+model PasswordResetToken {
+  id            String    @id @default(cuid())
+  tokenHash     String    @unique
+  userId        String
+  requestIpHash String
+  expiresAt     DateTime
+  usedAt        DateTime?
+  createdAt     DateTime  @default(now())
+  user          User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([expiresAt])
 }
 
 model Conversation {

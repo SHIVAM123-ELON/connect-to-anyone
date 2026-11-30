@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { Router } from "express";
 import bcrypt from "bcryptjs";
 import multer from "multer";
@@ -28,6 +28,7 @@ import { isRandomCandidateCompatible } from "./services/random-matching.js";
 import { createIceServers, TurnConfigurationError } from "./services/turn-credentials.js";
 import { createNotification, publishNotification } from "./services/notifications.js";
 import { inspectVoiceRecording, VoiceRecordingError } from "./services/voice-storage.js";
+import { EmailConfigurationError, getSmtpConfiguration, sendPasswordResetEmail } from "./services/email.js";
 
 const registerSchema = z.object({
   email: z.string().email().max(254).transform((value) => value.trim().toLowerCase()),
@@ -43,6 +44,15 @@ const loginSchema = z.object({
     message: "Password must be at most 72 UTF-8 bytes.",
   }),
 });
+const forgotPasswordSchema = z.object({
+  email: z.string().email().max(254).transform((value) => value.trim().toLowerCase()),
+}).strict();
+const passwordResetSchema = z.object({
+  token: z.string().min(32).max(128),
+  password: z.string().min(8).max(72).refine((value) => Buffer.byteLength(value, "utf8") <= 72, {
+    message: "Password must be at most 72 UTF-8 bytes.",
+  }),
+}).strict();
 const indianPhoneSchema = z.string().trim().transform((value) => {
   const digits = value.replace(/\D/g, "");
   if (digits.length === 10) return `+91${digits}`;
@@ -380,6 +390,118 @@ export function createApp(io: Server) {
       data: { id: issued.sessionId, userId: user.id, expiresAt: issued.expiresAt },
     });
     res.status(201).json({ token: issued.token, user: await withSignedAvatar(user) });
+  });
+
+  router.post("/auth/password/forgot", async (req, res) => {
+    const input = forgotPasswordSchema.parse(req.body);
+    try {
+      getSmtpConfiguration();
+    } catch (error) {
+      if (error instanceof EmailConfigurationError) {
+        res.status(503).json({ error: error.message });
+        return;
+      }
+      throw error;
+    }
+
+    const genericResponse = {
+      message: "If an account exists for that email, reset instructions will be sent.",
+    };
+    const user = await prisma.user.findUnique({
+      where: { email: input.email },
+      select: { id: true, email: true, disabledAt: true },
+    });
+    if (!user?.email || user.disabledAt) {
+      res.status(202).json(genericResponse);
+      return;
+    }
+
+    const now = new Date();
+    const recentRequests = await prisma.passwordResetToken.count({
+      where: { userId: user.id, createdAt: { gte: new Date(now.getTime() - 60 * 60_000) } },
+    });
+    if (recentRequests >= 5) {
+      res.status(202).json(genericResponse);
+      return;
+    }
+
+    const token = randomBytes(32).toString("base64url");
+    const tokenHash = createHash("sha256").update(token).digest("hex");
+    await prisma.$transaction(async (transaction) => {
+      await transaction.passwordResetToken.updateMany({
+        where: { userId: user.id, usedAt: null },
+        data: { usedAt: now },
+      });
+      await transaction.passwordResetToken.deleteMany({
+        where: { userId: user.id, expiresAt: { lt: new Date(now.getTime() - 24 * 60 * 60_000) } },
+      });
+      await transaction.passwordResetToken.create({
+        data: {
+          tokenHash,
+          userId: user.id,
+          requestIpHash: hashIdentifier(req.ip ?? req.socket.remoteAddress ?? "unknown"),
+          expiresAt: new Date(now.getTime() + 30 * 60_000),
+        },
+      });
+    });
+
+    const frontendOrigin = process.env.FRONTEND_ORIGIN ?? "http://localhost:5173";
+    const resetUrl = new URL("/", frontendOrigin);
+    resetUrl.searchParams.set("reset_token", token);
+    try {
+      await sendPasswordResetEmail(user.email, resetUrl.toString());
+    } catch (error) {
+      await prisma.passwordResetToken.updateMany({
+        where: { tokenHash, usedAt: null },
+        data: { usedAt: new Date() },
+      });
+      console.error("Could not deliver a password reset email:", error);
+      res.status(502).json({ error: "Could not send the reset email. Please try again later." });
+      return;
+    }
+    res.status(202).json(genericResponse);
+  });
+
+  router.post("/auth/password/reset", async (req, res) => {
+    const input = passwordResetSchema.parse(req.body);
+    const tokenHash = createHash("sha256").update(input.token).digest("hex");
+    const reset = await prisma.passwordResetToken.findUnique({
+      where: { tokenHash },
+      select: { id: true, userId: true, expiresAt: true, usedAt: true },
+    });
+    const now = new Date();
+    if (!reset || reset.usedAt || reset.expiresAt <= now) {
+      res.status(400).json({ error: "This password reset link is invalid or has expired." });
+      return;
+    }
+
+    const passwordHash = await bcrypt.hash(input.password, 12);
+    const completed = await prisma.$transaction(async (transaction) => {
+      const claimed = await transaction.passwordResetToken.updateMany({
+        where: { id: reset.id, usedAt: null, expiresAt: { gt: now } },
+        data: { usedAt: now },
+      });
+      if (claimed.count !== 1) return false;
+      await transaction.user.update({
+        where: { id: reset.userId },
+        data: { passwordHash },
+      });
+      await transaction.session.updateMany({
+        where: { userId: reset.userId, revokedAt: null },
+        data: { revokedAt: now },
+      });
+      await transaction.passwordResetToken.updateMany({
+        where: { userId: reset.userId, id: { not: reset.id }, usedAt: null },
+        data: { usedAt: now },
+      });
+      return true;
+    });
+    if (!completed) {
+      res.status(400).json({ error: "This password reset link is invalid or has expired." });
+      return;
+    }
+    io.in(`user:${reset.userId}`).disconnectSockets(true);
+    res.json({ message: "Password reset complete. Sign in with your new password." });
   });
 
   router.post("/auth/login", async (req, res) => {

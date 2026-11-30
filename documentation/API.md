@@ -8,6 +8,8 @@ All routes are prefixed with `/api`. Authenticated requests use `Authorization: 
 | --- | --- | --- | --- |
 | `POST` | `/auth/register` | No | Register with `email`, `username`, `password` (8–72 characters), and `fullName` |
 | `POST` | `/auth/login` | No | Sign in with email and password |
+| `POST` | `/auth/password/forgot` | No | Request a reset email using `{ "email": "..." }`; returns a generic `202` response for registered/unregistered addresses |
+| `POST` | `/auth/password/reset` | No | Consume `{ "token": "...", "password": "..." }` once to set a new password (8–72 characters) |
 | `POST` | `/auth/otp/request` | No | Request a MSG91 OTP with `{ "phoneNumber": "+919876543210", "intent": "LOGIN" }` or `"REGISTER"` |
 | `POST` | `/auth/otp/verify` | No | Verify `{ "phoneNumber": "+919876543210", "otp": "123456", "username": "...", "fullName": "..." }`; name and username are required for an active `REGISTER` challenge |
 | `GET` | `/auth/google` | No | Begin Google OAuth; redirects to Google |
@@ -24,6 +26,8 @@ All routes are prefixed with `/api`. Authenticated requests use `Authorization: 
 | `DELETE` | `/profile/avatar` | Yes | Remove your profile photo |
 
 Public registration always creates a regular user; it cannot set owner or team roles.
+
+Password reset tokens are random, single-use, expire after 30 minutes, and are stored only as SHA-256 hashes. A successful reset revokes the user's active sessions and invalidates outstanding reset tokens. Forgot-password requests are limited to five per IP per hour and five per account per hour. SMTP must be configured using `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASSWORD`, and `EMAIL_FROM`; without it, the request returns `503` rather than pretending an email was sent.
 
 Private profiles are omitted from discovery search and cannot be newly followed or messaged. Blocking a user removes any follow relationship in either direction. Profile photos use signed URLs from private storage and are not directly editable through `PATCH /profile`.
 
