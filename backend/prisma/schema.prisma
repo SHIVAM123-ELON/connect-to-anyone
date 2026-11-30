@@ -1,0 +1,480 @@
+generator client {
+  provider = "prisma-client"
+  output   = "./generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum UserRole {
+  USER
+  OWNER
+  TEAM
+}
+
+enum TeamRole {
+  MODERATOR
+  CONTENT_MANAGER
+  SUPPORT_MANAGER
+  ANALYST
+}
+
+enum TeamPermission {
+  REPORTS_REVIEW
+  CONTENT_MODERATE
+  USERS_SUSPEND
+  ANALYTICS_VIEW
+}
+
+enum ConversationType {
+  PUBLIC
+  PRIVATE
+}
+
+enum OAuthProvider {
+  GOOGLE
+}
+
+enum OtpIntent {
+  LOGIN
+  REGISTER
+}
+
+enum MediaType {
+  IMAGE
+  VIDEO
+  VOICE
+}
+
+enum RandomPreference {
+  ANYWHERE
+  SAME_STATE
+}
+
+enum RandomMatchStatus {
+  ACTIVE
+  SKIPPED
+  ENDED
+}
+
+enum VideoCallStatus {
+  RINGING
+  ACCEPTED
+  REJECTED
+  ENDED
+  MISSED
+}
+
+enum NotificationType {
+  MESSAGE
+  FOLLOW
+  POST_LIKE
+  POST_COMMENT
+  VIDEO_CALL
+  ANNOUNCEMENT
+}
+
+enum ReportTargetType {
+  USER
+  POST
+}
+
+enum ReportReason {
+  SPAM
+  HARASSMENT
+  HATE_SPEECH
+  SEXUAL_CONTENT
+  VIOLENCE
+  SCAM
+  OTHER
+}
+
+enum ReportStatus {
+  OPEN
+  RESOLVED
+  DISMISSED
+}
+
+model User {
+  id                    String               @id @default(cuid())
+  email                 String?              @unique
+  username              String               @unique
+  passwordHash          String?
+  phoneNumber           String?              @unique
+  role                  UserRole             @default(USER)
+  disabledAt            DateTime?
+  createdAt             DateTime             @default(now())
+  profile               UserProfile?
+  sessions              Session[]
+  memberships           ConversationMember[]
+  messages              Message[]
+  messageReactions      MessageReaction[]
+  otpVerifications      OtpVerification[]
+  oauthAccounts         OAuthAccount[]
+  oauthLoginCodes       OAuthLoginCode[]
+  following             Follow[]             @relation("Following")
+  followers             Follow[]             @relation("Followers")
+  mediaFiles            MediaFile[]
+  posts                 Post[]
+  comments              Comment[]
+  likes                 Like[]
+  reportsFiled          Report[]             @relation("ReportReporter")
+  reportsAgainst        Report[]             @relation("ReportReportedUser")
+  reportsReviewed       Report[]             @relation("ReportReviewer")
+  randomQueue           RandomQueue?
+  randomMatchesAsFirst  RandomMatch[]        @relation("RandomFirst")
+  randomMatchesAsSecond RandomMatch[]        @relation("RandomSecond")
+  videoCallsInitiated   VideoCall[]          @relation("VideoCallCaller")
+  videoCallsReceived    VideoCall[]          @relation("VideoCallCallee")
+  notificationsReceived Notification[]       @relation("NotificationRecipient")
+  notificationsSent     Notification[]       @relation("NotificationActor")
+  blocksInitiated       BlockedUser[]        @relation("Blocker")
+  blocksReceived        BlockedUser[]        @relation("Blocked")
+  teamMembership        TeamMember?
+  teamInvitationsSent   TeamInvitation[]     @relation("TeamInviter")
+  ownerAccount          OwnerAccount?
+}
+
+model OtpVerification {
+  id                String    @id @default(cuid())
+  phoneNumber       String
+  intent            OtpIntent
+  requestIpHash     String
+  providerRequestId String
+  attempts          Int       @default(0)
+  expiresAt         DateTime
+  consumedAt        DateTime?
+  createdAt         DateTime  @default(now())
+  userId            String?
+  user              User?     @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([phoneNumber, createdAt])
+  @@index([requestIpHash, createdAt])
+}
+
+model OAuthAccount {
+  id                String        @id @default(cuid())
+  provider          OAuthProvider
+  providerAccountId String
+  userId            String
+  createdAt         DateTime      @default(now())
+  user              User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+}
+
+model OAuthState {
+  id         String    @id
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([expiresAt])
+}
+
+model OAuthLoginCode {
+  id        String    @id
+  userId    String
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([expiresAt])
+}
+
+model UserProfile {
+  userId           String           @id
+  fullName         String
+  bio              String           @default("")
+  city             String?
+  state            String?
+  avatarKey        String?
+  isPrivate        Boolean          @default(false)
+  randomPreference RandomPreference @default(ANYWHERE)
+  updatedAt        DateTime         @updatedAt
+  user             User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model Session {
+  id        String    @id
+  userId    String
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+}
+
+model Conversation {
+  id          String               @id @default(cuid())
+  type        ConversationType
+  name        String?
+  createdAt   DateTime             @default(now())
+  members     ConversationMember[]
+  messages    Message[]
+  randomMatch RandomMatch?
+  videoCalls  VideoCall[]
+
+  @@index([type, createdAt])
+}
+
+model ConversationMember {
+  conversationId String
+  userId         String
+  joinedAt       DateTime     @default(now())
+  lastReadAt     DateTime?
+  conversation   Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([conversationId, userId])
+  @@index([userId, joinedAt])
+}
+
+model Message {
+  id              String            @id @default(cuid())
+  conversationId  String
+  senderId        String
+  content         String
+  parentMessageId String?
+  createdAt       DateTime          @default(now())
+  editedAt        DateTime?
+  deletedAt       DateTime?
+  conversation    Conversation      @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sender          User              @relation(fields: [senderId], references: [id], onDelete: Cascade)
+  parentMessage   Message?          @relation("MessageReplies", fields: [parentMessageId], references: [id], onDelete: SetNull)
+  replies         Message[]         @relation("MessageReplies")
+  mediaFiles      MediaFile[]
+  reactions       MessageReaction[]
+
+  @@index([conversationId, createdAt])
+  @@index([parentMessageId])
+}
+
+model MessageReaction {
+  messageId String
+  userId    String
+  emoji     String   @db.VarChar(16)
+  createdAt DateTime @default(now())
+  message   Message  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([messageId, userId, emoji])
+  @@index([userId, createdAt])
+}
+
+model Follow {
+  followerId String
+  followedId String
+  createdAt  DateTime @default(now())
+  follower   User     @relation("Following", fields: [followerId], references: [id], onDelete: Cascade)
+  followed   User     @relation("Followers", fields: [followedId], references: [id], onDelete: Cascade)
+
+  @@id([followerId, followedId])
+  @@index([followedId, createdAt])
+}
+
+model BlockedUser {
+  blockerId String
+  blockedId String
+  createdAt DateTime @default(now())
+  blocker   User     @relation("Blocker", fields: [blockerId], references: [id], onDelete: Cascade)
+  blocked   User     @relation("Blocked", fields: [blockedId], references: [id], onDelete: Cascade)
+
+  @@id([blockerId, blockedId])
+  @@index([blockedId])
+}
+
+model MediaFile {
+  id           String    @id @default(cuid())
+  userId       String
+  objectKey    String    @unique
+  thumbnailKey String?
+  contentType  String
+  sizeBytes    Int
+  mediaType    MediaType
+  messageId    String?
+  createdAt    DateTime  @default(now())
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  post         Post?
+  message      Message?  @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@index([messageId])
+}
+
+model Post {
+  id         String    @id @default(cuid())
+  userId     String
+  mediaId    String    @unique
+  caption    String    @default("") @db.VarChar(2200)
+  shareCount Int       @default(0)
+  createdAt  DateTime  @default(now())
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  media      MediaFile @relation(fields: [mediaId], references: [id], onDelete: Cascade)
+  comments   Comment[]
+  likes      Like[]
+  reports    Report[]
+
+  @@index([createdAt])
+  @@index([userId, createdAt])
+}
+
+model Comment {
+  id        String   @id @default(cuid())
+  postId    String
+  userId    String
+  content   String   @db.VarChar(1000)
+  createdAt DateTime @default(now())
+  post      Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([postId, createdAt])
+}
+
+model Like {
+  postId    String
+  userId    String
+  createdAt DateTime @default(now())
+  post      Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([postId, userId])
+  @@index([userId, createdAt])
+}
+
+model Report {
+  id             String           @id @default(cuid())
+  reporterId     String
+  targetType     ReportTargetType
+  targetId       String
+  reason         ReportReason
+  details        String?          @db.VarChar(1000)
+  status         ReportStatus     @default(OPEN)
+  resolutionNote String?          @db.VarChar(1000)
+  reviewedById   String?
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+  resolvedAt     DateTime?
+  reporter       User             @relation("ReportReporter", fields: [reporterId], references: [id], onDelete: Cascade)
+  reportedUserId String?
+  reportedUser   User?            @relation("ReportReportedUser", fields: [reportedUserId], references: [id], onDelete: SetNull)
+  postId         String?
+  post           Post?            @relation(fields: [postId], references: [id], onDelete: SetNull)
+  reviewedBy     User?            @relation("ReportReviewer", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@unique([reporterId, targetType, targetId])
+  @@index([status, createdAt])
+  @@index([targetType, targetId])
+}
+
+model RandomQueue {
+  userId          String           @id
+  preference      RandomPreference @default(ANYWHERE)
+  state           String?
+  joinedAt        DateTime         @default(now())
+  lastHeartbeatAt DateTime         @default(now())
+  user            User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([joinedAt])
+  @@index([lastHeartbeatAt])
+}
+
+model RandomMatch {
+  id             String            @id @default(cuid())
+  firstUserId    String
+  secondUserId   String
+  conversationId String            @unique
+  status         RandomMatchStatus @default(ACTIVE)
+  createdAt      DateTime          @default(now())
+  endedAt        DateTime?
+  firstUser      User              @relation("RandomFirst", fields: [firstUserId], references: [id], onDelete: Cascade)
+  secondUser     User              @relation("RandomSecond", fields: [secondUserId], references: [id], onDelete: Cascade)
+  conversation   Conversation      @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@unique([firstUserId, secondUserId])
+  @@index([status, createdAt])
+}
+
+model VideoCall {
+  id             String          @id @default(cuid())
+  conversationId String
+  callerId       String
+  calleeId       String
+  status         VideoCallStatus @default(RINGING)
+  createdAt      DateTime        @default(now())
+  acceptedAt     DateTime?
+  endedAt        DateTime?
+  conversation   Conversation    @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  caller         User            @relation("VideoCallCaller", fields: [callerId], references: [id], onDelete: Cascade)
+  callee         User            @relation("VideoCallCallee", fields: [calleeId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, createdAt])
+  @@index([callerId, status, createdAt])
+  @@index([calleeId, status, createdAt])
+}
+
+model Notification {
+  id          String           @id @default(cuid())
+  recipientId String
+  actorId     String?
+  type        NotificationType
+  entityId    String?
+  message     String?          @db.VarChar(280)
+  readAt      DateTime?
+  createdAt   DateTime         @default(now())
+  recipient   User             @relation("NotificationRecipient", fields: [recipientId], references: [id], onDelete: Cascade)
+  actor       User?            @relation("NotificationActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([recipientId, createdAt])
+  @@index([recipientId, readAt, createdAt])
+}
+
+model TeamMember {
+  id          String           @id @default(cuid())
+  userId      String           @unique
+  role        TeamRole
+  permissions TeamPermission[] @default([])
+  createdAt   DateTime         @default(now())
+  user        User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model TeamInvitation {
+  id          String           @id @default(cuid())
+  email       String
+  role        TeamRole
+  permissions TeamPermission[] @default([])
+  tokenHash   String           @unique
+  invitedById String
+  expiresAt   DateTime
+  acceptedAt  DateTime?
+  revokedAt   DateTime?
+  createdAt   DateTime         @default(now())
+  invitedBy   User             @relation("TeamInviter", fields: [invitedById], references: [id], onDelete: Restrict)
+
+  @@index([email, expiresAt])
+  @@index([invitedById, createdAt])
+}
+
+model OwnerAccount {
+  id        Boolean  @id @default(true)
+  userId    String   @unique
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Restrict)
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  actorId    String
+  action     String
+  targetType String
+  targetId   String
+  metadata   Json?
+  createdAt  DateTime @default(now())
+
+  @@index([actorId, createdAt])
+  @@index([targetType, targetId])
+}
