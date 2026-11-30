@@ -32,7 +32,7 @@ import { inspectVoiceRecording, VoiceRecordingError } from "./services/voice-sto
 const registerSchema = z.object({
   email: z.string().email().max(254).transform((value) => value.trim().toLowerCase()),
   username: z.string().min(3).max(24).regex(/^[a-zA-Z0-9_]+$/).transform((value) => value.toLowerCase()),
-  password: z.string().min(12).max(72).refine((value) => Buffer.byteLength(value, "utf8") <= 72, {
+  password: z.string().min(8).max(72).refine((value) => Buffer.byteLength(value, "utf8") <= 72, {
     message: "Password must be at most 72 UTF-8 bytes.",
   }),
   fullName: z.string().trim().min(1).max(80),

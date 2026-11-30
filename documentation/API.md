@@ -6,7 +6,7 @@ All routes are prefixed with `/api`. Authenticated requests use `Authorization: 
 
 | Method | Route | Auth | Purpose |
 | --- | --- | --- | --- |
-| `POST` | `/auth/register` | No | Register with `email`, `username`, `password` (12–72 characters), and `fullName` |
+| `POST` | `/auth/register` | No | Register with `email`, `username`, `password` (8–72 characters), and `fullName` |
 | `POST` | `/auth/login` | No | Sign in with email and password |
 | `POST` | `/auth/otp/request` | No | Request a MSG91 OTP with `{ "phoneNumber": "+919876543210", "intent": "LOGIN" }` or `"REGISTER"` |
 | `POST` | `/auth/otp/verify` | No | Verify `{ "phoneNumber": "+919876543210", "otp": "123456", "username": "...", "fullName": "..." }`; name and username are required for an active `REGISTER` challenge |
