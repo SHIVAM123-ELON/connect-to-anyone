@@ -27,8 +27,12 @@ const redisClients: InstanceType<typeof Redis>[] = [];
 app.use(helmet());
 app.use(cors({ origin, credentials: false }));
 app.use(express.json({ limit: "64kb" }));
-app.use("/api/auth", rateLimit({ windowMs: 15 * 60 * 1000, limit: 30 }));
-app.use("/api/auth/guest", rateLimit({ windowMs: 60 * 60 * 1000, limit: 10 }));
+app.use("/api/auth", rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 30,
+  skip: (req) => ["/guest", "/me", "/logout"].includes(req.path),
+}));
+app.use("/api/auth/guest", rateLimit({ windowMs: 60 * 60 * 1000, limit: 60 }));
 app.use("/api/auth/password/forgot", rateLimit({ windowMs: 60 * 60 * 1000, limit: 5 }));
 app.use("/api/auth/password/reset", rateLimit({ windowMs: 15 * 60 * 1000, limit: 10 }));
 app.use("/api/reports", rateLimit({ windowMs: 60 * 60 * 1000, limit: 10 }));
