@@ -3,7 +3,21 @@ import http from "node:http";
 import cors from "cors";
 import express, { type ErrorRequestHandler } from "express";
 import { rateLimit } from "express-rate-limit";
-import { default as helmet } from "helmet";
+import {
+  contentSecurityPolicy,
+  crossOriginOpenerPolicy,
+  crossOriginResourcePolicy,
+  hidePoweredBy,
+  originAgentCluster,
+  referrerPolicy,
+  strictTransportSecurity,
+  xContentTypeOptions,
+  xDnsPrefetchControl,
+  xDownloadOptions,
+  xFrameOptions,
+  xPermittedCrossDomainPolicies,
+  xssFilter,
+} from "helmet";
 import multer from "multer";
 import { Redis } from "ioredis";
 import { Server } from "socket.io";
@@ -24,7 +38,21 @@ const io = new Server(httpServer, {
 });
 const redisClients: InstanceType<typeof Redis>[] = [];
 
-app.use(helmet());
+app.use(
+  contentSecurityPolicy(),
+  crossOriginOpenerPolicy(),
+  crossOriginResourcePolicy(),
+  originAgentCluster(),
+  referrerPolicy(),
+  strictTransportSecurity(),
+  xContentTypeOptions(),
+  xDnsPrefetchControl(),
+  xDownloadOptions(),
+  xFrameOptions(),
+  xPermittedCrossDomainPolicies(),
+  hidePoweredBy(),
+  xssFilter(),
+);
 app.use(cors({ origin, credentials: false }));
 app.use(express.json({ limit: "64kb" }));
 app.use("/api/auth", rateLimit({
